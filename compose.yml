@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: obs_cards
+      POSTGRES_USER: obs_cards
+      POSTGRES_PASSWORD: ${CARDS_DB_PASSWORD:?Set CARDS_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5442:5432"
+    volumes:
+      - cards-postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U obs_cards -d obs_cards"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  cards-postgres:

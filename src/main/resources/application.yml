@@ -1,0 +1,104 @@
+spring:
+  kafka:
+    bootstrap-servers: ${AUDIT_KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    properties:
+      ssl.protocol: TLSv1.3
+      ssl.enabled.protocols: TLSv1.3
+  application:
+    name: obs-card-management-service
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  datasource:
+    url: ${CARDS_DB_URL}
+    username: ${CARDS_DB_USERNAME}
+    password: ${CARDS_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 15
+      connection-timeout: 3000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    schemas: cards
+    default-schema: cards
+  ssl:
+    bundle:
+      pem:
+        cards-server:
+          options:
+            enabled-protocols: TLSv1.3
+          keystore:
+            certificate: ${CARDS_TLS_CERTIFICATE}
+            private-key: ${CARDS_TLS_PRIVATE_KEY}
+          truststore:
+            certificate: ${CARDS_TLS_CA}
+server:
+  port: ${CARDS_HTTP_PORT:8080}
+  shutdown: graceful
+  forward-headers-strategy: none
+  ssl:
+    enabled: true
+    bundle: cards-server
+    client-auth: WANT
+  max-http-request-header-size: 16KB
+  tomcat:
+    max-http-form-post-size: 128KB
+    max-swallow-size: 128KB
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+cards:
+  workflow:
+    page-encryption-key: ${CARDS_PAGE_ENCRYPTION_KEY}
+    receipt-fingerprint-key: ${CARDS_RECEIPT_FINGERPRINT_KEY}
+  pan:
+    customer-enrollment: ${CARDS_PAN_CUSTOMER_ENROLLMENT:false}
+    issuer-providers: ${CARDS_PAN_ISSUER_PROVIDERS:}
+  vault:
+    active-key-id: ${CARDS_VAULT_ACTIVE_KEY_ID:v1}
+    encryption-keys:
+      v1: ${CARDS_VAULT_ENCRYPTION_KEY}
+    fingerprint-key: ${CARDS_VAULT_FINGERPRINT_KEY}
+  dependencies:
+    auth: ${CARDS_AUTH_ADDRESS:}
+    access: ${CARDS_ACCESS_ADDRESS:}
+    accounts: ${CARDS_ACCOUNT_ADDRESS:}
+    certificate: ${CARDS_DEPENDENCY_TLS_CERTIFICATE:}
+    private-key: ${CARDS_DEPENDENCY_TLS_PRIVATE_KEY:}
+    ca: ${CARDS_DEPENDENCY_TLS_CA:}
+  workloads:
+    readers: ${CARDS_READERS:}
+    writers: ${CARDS_WRITERS:}
+    tokenizers: ${CARDS_TOKENIZERS:}
+    bank-callbacks: ${CARDS_BANK_CALLBACKS:}
+    detokenizers: ${CARDS_DETOKENIZERS:}
+  dispatch:
+    enabled: ${CARDS_DISPATCH_ENABLED:true}
+    interval: ${CARDS_DISPATCH_INTERVAL:1000}
+  bank:
+    connect-timeout: 5s
+    request-timeout: 15s
+    allow-http: false
+
+obs:
+  audit:
+    schema: cards
+    relay-enabled: ${CARDS_AUDIT_RELAY_ENABLED:true}
+    poll-interval-ms: ${CARDS_AUDIT_POLL_INTERVAL_MS:1000}
+    batch-size: ${CARDS_AUDIT_BATCH_SIZE:100}
+    publish-timeout-ms: ${CARDS_AUDIT_PUBLISH_TIMEOUT_MS:10000}

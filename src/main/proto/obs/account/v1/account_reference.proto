@@ -1,0 +1,45 @@
+syntax = "proto3";
+package obs.account.v1;
+
+// Only the issuance reference fields are consumed. Other Account fields stay with their owner.
+option java_package = "ua.obs.cards.infrastructure.access.accountwire";
+option java_multiple_files = true;
+option java_outer_classname = "CardsAccountReferenceProtocol";
+
+service AccountService {
+  rpc ReadAccount(ReadAccountRequest) returns (Account);
+}
+message ReadAccountRequest {
+  string client_id = 1;
+  string account_id = 2;
+}
+message Account {
+  string id = 1;
+  AccountDetails data = 2;
+  int64 revision = 3;
+}
+message AccountDetails {
+  string client_id = 1;
+  string provider_code = 2;
+  string bank_account_id = 3;
+  string currency_code = 9;
+  AccountStatus status = 11;
+  BankAccountType bank_account_type = 13;
+}
+enum AccountStatus {
+  ACCOUNT_STATUS_UNSPECIFIED = 0;
+  ACCOUNT_STATUS_ACTIVE = 1;
+  ACCOUNT_STATUS_BLOCKED = 2;
+  ACCOUNT_STATUS_CLOSED = 3;
+}
+enum BankAccountType {
+  BANK_ACCOUNT_TYPE_UNSPECIFIED = 0;
+  BANK_ACCOUNT_TYPE_SPECIAL = 1;
+  BANK_ACCOUNT_TYPE_CURRENT = 2;
+  BANK_ACCOUNT_TYPE_CARD = 3;
+  BANK_ACCOUNT_TYPE_DEPOSIT = 4;
+  BANK_ACCOUNT_TYPE_SPECIAL_OTHER = 5;
+  BANK_ACCOUNT_TYPE_ESCROW = 6;
+  BANK_ACCOUNT_TYPE_LOAN = 7;
+  BANK_ACCOUNT_TYPE_UNKNOWN = 8;
+}

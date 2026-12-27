@@ -1,0 +1,22 @@
+spring:
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    schemas: cards
+    default-schema: cards
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+server:
+  ssl:
+    enabled: false
+cards:
+  dispatch:
+    enabled: false
+  vault:
+    active-key-id: v1
+    encryption-keys:
+      v1: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+    fingerprint-key: ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=
