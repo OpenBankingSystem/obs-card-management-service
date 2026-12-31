@@ -123,6 +123,17 @@ class VaultServiceTest {
     }
 
     @Test
+    void registeredCardsCannotBeDisclosedForAnyPurpose() {
+        for (CardPurpose purpose : CardPurpose.values()) {
+            SafeStoredCard enrolled = service.enroll(clientId, UUID.randomUUID(), PAN, EXPIRY, purpose);
+            assertThatThrownBy(() -> service.resolve(clientId, enrolled.token()))
+                    .isInstanceOfSatisfying(CardProblem.class, problem -> assertThat(problem.httpStatus()).isEqualTo(409))
+                    .hasMessage("STORED_CARD_NOT_CONFIRMED");
+        }
+        assertThat(events).extracting(VaultAuditEvent::action).containsOnly(VaultAuditAction.TOKENIZED);
+    }
+
+    @Test
     void lifecycleAuditsDisclosureAndFinalRevocationWithoutRepeatedStateChanges() {
         SafeStoredCard enrolled = service.enroll(clientId, holderId, PAN, EXPIRY, CardPurpose.DEBIT);
         assertThat(service.confirm(clientId, enrolled.token()).state()).isEqualTo(CardState.CONFIRMED);
@@ -151,6 +162,8 @@ class VaultServiceTest {
         assertThat(stored.encryptedData().keyId()).isEqualTo("second");
         assertThat(stored.encryptedData().ciphertext()).isNotEqualTo(originalCiphertext);
         assertThat(stored.fingerprint()).isEqualTo(originalFingerprint);
+        assertThatThrownBy(() -> rotatedService.resolve(clientId, enrolled.token())).hasMessage("STORED_CARD_NOT_CONFIRMED");
+        rotatedService.confirm(clientId, enrolled.token());
         assertThat(rotatedService.resolve(clientId, enrolled.token()).pan()).isEqualTo(PAN);
         rotatedService.rotate(clientId, enrolled.token());
         assertThat(events).filteredOn(event -> event.action() == VaultAuditAction.ROTATED).singleElement()
@@ -184,6 +197,8 @@ class VaultServiceTest {
         assertThat(replacement.state()).isEqualTo(CardState.REGISTERED);
         assertThat(service.inspect(clientId, original.token()).state()).isEqualTo(CardState.REVOKED);
         assertThatThrownBy(() -> service.resolve(clientId, original.token())).hasMessage("STORED_CARD_REVOKED");
+        assertThatThrownBy(() -> service.resolve(clientId, replacement.token())).hasMessage("STORED_CARD_NOT_CONFIRMED");
+        service.confirm(clientId, replacement.token());
         assertThat(service.resolve(clientId, replacement.token()).pan()).isEqualTo(PAN);
         assertThat(events).filteredOn(event -> event.action() == VaultAuditAction.RENEWED).singleElement()
                 .satisfies(event -> {
@@ -200,6 +215,7 @@ class VaultServiceTest {
         SafeStoredCard replacement = service.enroll(clientId, holderId, PAN, EXPIRY.plusYears(1), CardPurpose.BOTH);
         assertThat(replacement.token()).isNotEqualTo(original.token());
         assertThat(service.inspect(clientId, original.token()).state()).isEqualTo(CardState.REVOKED);
+        service.confirm(clientId, replacement.token());
         assertThat(service.resolve(clientId, replacement.token()).expiry()).isEqualTo(EXPIRY.plusYears(1));
     }
 
@@ -207,6 +223,7 @@ class VaultServiceTest {
     void debitCardsCannotBeResolvedAfterTheirExpiryMonth() {
         YearMonth currentExpiry = YearMonth.of(2026, 10);
         SafeStoredCard enrolled = service.enroll(clientId, holderId, PAN, currentExpiry, CardPurpose.BOTH);
+        service.confirm(clientId, enrolled.token());
         Clock later = Clock.fixed(Instant.parse("2026-11-01T00:00:00Z"), ZoneOffset.UTC);
         VaultService laterService = new VaultService(repository, new AesGcmVaultCipher(
                 new VaultProperties(Map.of("first", key(1), "second", key(2)), "first", key(3))), audit, later);
@@ -215,13 +232,14 @@ class VaultServiceTest {
         assertThatThrownBy(() -> laterService.resolve(clientId, enrolled.token()))
                 .isInstanceOfSatisfying(CardProblem.class, problem -> assertThat(problem.httpStatus()).isEqualTo(409))
                 .hasMessage("STORED_CARD_EXPIRED");
-        assertThat(events).extracting(VaultAuditEvent::action).containsExactly(VaultAuditAction.TOKENIZED);
+        assertThat(events).extracting(VaultAuditEvent::action)
+                .containsExactly(VaultAuditAction.TOKENIZED, VaultAuditAction.CONFIRMED);
     }
 
     private VaultService serviceWithKey(String activeKeyId) {
         VaultProperties properties = new VaultProperties(Map.of("first", key(1), "second", key(2)),
                 activeKeyId, key(3));
-        var service=new VaultService(repository, new AesGcmVaultCipher(properties), audit, clock);
+        VaultService service = new VaultService(repository, new AesGcmVaultCipher(properties), audit, clock);
         service.auditEvents(mock(ua.obs.cards.audit.ServiceAudit.class));
         return service;
     }

@@ -35,14 +35,14 @@ public class AuditEventFactory {
             require(context.authMethod() != null && context.actorType() != AuditActorType.AUDIT_ACTOR_TYPE_ANONYMOUS, "MISSING_AUTH_METHOD");
         UUID id = AuditContext.newId();
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        var actor = AuditActor.newBuilder().setType(context.actorType()).setId(context.actorId());
+        AuditActor.Builder actor = AuditActor.newBuilder().setType(context.actorType()).setId(context.actorId());
         if (context.profileId() != null) actor.setProfileId(context.profileId().toString());
-        var access = AuditAccess.newBuilder().setChannel(context.channel());
+        AuditAccess.Builder access = AuditAccess.newBuilder().setChannel(context.channel());
         if (context.sessionId() != null) access.setSessionId(context.sessionId());
         if (context.authMethod() != null) access.setAuthMethod(context.authMethod());
         if (context.ipAddress() != null) access.setIpAddress(InetAddress.ofLiteral(context.ipAddress()).getHostAddress());
         if (context.deviceId() != null) access.setDeviceId(context.deviceId());
-        var event = AuditEvent.newBuilder().setSchemaVersion(1).setEventId(id.toString())
+        AuditEvent.Builder event = AuditEvent.newBuilder().setSchemaVersion(1).setEventId(id.toString())
                 .setOccurredAt(Timestamp.newBuilder().setSeconds(now.getEpochSecond()).setNanos(now.getNano()))
                 .setSource(source).setAction(action).setOperation(op).setOutcome(result).setActor(actor).setAccess(access);
         if (reason != null) event.setReasonCode(reason);
@@ -53,7 +53,7 @@ public class AuditEventFactory {
             require(!resourceId.isBlank() && resourceId.length() <= 128
                     && resourceId.codePoints().noneMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c)), "INVALID_RESOURCE_ID");
             require(revision == null || revision >= 0, "INVALID_RESOURCE_REVISION");
-            var resource = AuditResource.newBuilder().setType(resourceType).setId(resourceId);
+            AuditResource.Builder resource = AuditResource.newBuilder().setType(resourceType).setId(resourceId);
             if (revision != null) resource.setRevision(revision);
             event.setResource(resource);
         }

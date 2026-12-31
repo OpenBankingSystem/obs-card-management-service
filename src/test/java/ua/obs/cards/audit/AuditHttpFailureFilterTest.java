@@ -15,9 +15,9 @@ class AuditHttpFailureFilterTest {
     private static final UUID SESSION=UUID.fromString("019a1b2c-1000-7000-8000-000000000004");
     @Test void unauthenticatedMutationRetainsResponseAndRecordsAnonymousAttempt() throws Exception {
         AuditTrail trail=mock(AuditTrail.class);
-        var response=new MockHttpServletResponse();
+        MockHttpServletResponse response=new MockHttpServletResponse();
         new AuditHttpFailureFilter(trail).doFilter(new MockHttpServletRequest("POST","/api/v1/cards/issue"),response,(request,out) -> ((jakarta.servlet.http.HttpServletResponse)out).setStatus(403));
-        var actor=ArgumentCaptor.forClass(AuditContext.class);
+        ArgumentCaptor<AuditContext> actor=ArgumentCaptor.forClass(AuditContext.class);
         verify(trail).failure(actor.capture(),eq("CARD_ISSUE_REQUESTED"),eq("CREATE"),isNull(),isNull(),eq("ACCESS_DENIED"),eq(true));
         assertThat(response.getStatus()).isEqualTo(403);
         assertThat(actor.getValue().actorType()).isEqualTo(ua.obs.audit.api.v1.AuditActorType.AUDIT_ACTOR_TYPE_ANONYMOUS);
@@ -25,10 +25,10 @@ class AuditHttpFailureFilterTest {
     }
     @Test void mvcValidationRetainsOnlyVerifiedIdentity() throws Exception {
         AuditTrail trail=mock(AuditTrail.class);
-        var request=new MockHttpServletRequest("POST","/api/v1/cards/issue");
+        MockHttpServletRequest request=new MockHttpServletRequest("POST","/api/v1/cards/issue");
         AuditHttpFailureFilter.capture(request,new ua.obs.cards.application.access.AccessIdentity(USER,SESSION,PROFILE,CLIENT));
         new AuditHttpFailureFilter(trail).doFilter(request,new MockHttpServletResponse(),(incoming,out) -> ((jakarta.servlet.http.HttpServletResponse)out).setStatus(400));
-        var actor=ArgumentCaptor.forClass(AuditContext.class);
+        ArgumentCaptor<AuditContext> actor=ArgumentCaptor.forClass(AuditContext.class);
         verify(trail).failure(actor.capture(),eq("CARD_ISSUE_REQUESTED"),eq("CREATE"),isNull(),isNull(),eq("INVALID_REQUEST"),eq(false));
         assertThat(actor.getValue().actorId()).isEqualTo(USER.toString());
         assertThat(actor.getValue().profileId()).isEqualTo(PROFILE);
@@ -36,16 +36,16 @@ class AuditHttpFailureFilterTest {
         assertThat(actor.getValue().toString()).doesNotContain("never-audit-token");
     }
     @Test void readsAndAlreadyRecordedFailuresAreExcluded() throws Exception {
-        AuditTrail trail=mock(AuditTrail.class);var filter=new AuditHttpFailureFilter(trail);
+        AuditTrail trail=mock(AuditTrail.class);AuditHttpFailureFilter filter=new AuditHttpFailureFilter(trail);
         filter.doFilter(new MockHttpServletRequest("GET","/api/v1/cards"),new MockHttpServletResponse(),(incoming,out) -> ((jakarta.servlet.http.HttpServletResponse)out).setStatus(403));
-        var request=new MockHttpServletRequest("POST","/api/v1/cards/issue");request.setAttribute(AuditHttpFailureFilter.RECORDED,true);
+        MockHttpServletRequest request=new MockHttpServletRequest("POST","/api/v1/cards/issue");request.setAttribute(AuditHttpFailureFilter.RECORDED,true);
         filter.doFilter(request,new MockHttpServletResponse(),(incoming,out) -> ((jakarta.servlet.http.HttpServletResponse)out).setStatus(403));
         verifyNoInteractions(trail);
     }
     @Test void auditUnavailableCannotReplaceOriginalRejectionResponse() throws Exception {
         AuditTrail trail=mock(AuditTrail.class);
         doThrow(new IllegalStateException("DB_UNAVAILABLE")).when(trail).failure(any(),anyString(),anyString(),isNull(),isNull(),anyString(),anyBoolean());
-        var response=new MockHttpServletResponse();
+        MockHttpServletResponse response=new MockHttpServletResponse();
         new AuditHttpFailureFilter(trail).doFilter(new MockHttpServletRequest("POST","/api/v1/cards/issue"),response,(incoming,out) -> ((jakarta.servlet.http.HttpServletResponse)out).setStatus(401));
         assertThat(response.getStatus()).isEqualTo(401);
     }

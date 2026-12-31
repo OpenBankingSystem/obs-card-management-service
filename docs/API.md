@@ -4,6 +4,8 @@
 
 ## Клієнтські маршрути
 
+Скрізь, крім профілів `dev`, `test` і `local`, запит потребує і сертифіката дозволеного шлюзу, і клієнтського Bearer. Звичайний шлюз працює за `CARDS_CUSTOMER_GATEWAYS`. Для `POST /api/v1/stored-cards` потрібна окрема ізольована точка входу з `CARDS_PAN_ENROLLMENT_GATEWAYS` та явний дозвіл `CARDS_PAN_CUSTOMER_ENROLLMENT=true`. Спільний шлюз цей маршрут не публікує.
+
 Потрібний `Authorization: Bearer <corporate context token>`. Auth повертає client/profile/user/session; Access перевіряється під час кожної операції без позитивного кешування.
 
 | Метод | Маршрут | Призначення |
@@ -13,7 +15,7 @@
 | POST | `/api/v1/cards/issue` | Заявка на випуск; відповідь 202 |
 | POST | `/api/v1/cards/{cardId}/commands` | Заявка на зміну; відповідь 202 |
 | GET | `/api/v1/cards/{cardId}/commands/{commandId}` | Результат банківського запиту |
-| POST | `/api/v1/stored-cards` | Токенізоване збереження; відповідь 201 |
+| POST | `/api/v1/stored-cards` | Реєстрація PAN на ізольованій точці входу. За замовчуванням 403, після увімкнення й авторизації 201. На спільному gateway завжди 404 |
 | GET | `/api/v1/stored-cards?holderId=...&pageSize=50&page=0` | Картки власника |
 | GET | `/api/v1/stored-cards/{token}` | Безпечні метадані |
 | DELETE | `/api/v1/stored-cards/{token}` | Відкликання токена |
@@ -24,20 +26,44 @@
 
 ## Workload і банківські маршрути
 
-Реальний TLS клієнтський сертифікат повинен містити рівно одну дозволену SPIFFE URI identity. Reader та writer allowlist можуть мати спільні записи; для PAN потрібний явний detokenizer grant. Відсутній сертифікат — 401, інша роль — 403. Ідентифікатори company у маршруті обмежують усі звернення до сховища.
+Клієнтський TLS-сертифікат повинен містити рівно одну дозволену SPIFFE-ідентичність. У промислових профілях кожна роль має окрему ідентичність, а відсутній сертифікат зупиняє TLS-з'єднання. Для інших профілів відсутність сертифіката на службовому маршруті дає 401. Невідповідна роль дає 403. Ідентифікатор компанії в маршруті визначає область пошуку.
 
-Reader/writer маршрути повторюють наведені операції під `/internal/v1/clients/{clientId}/cards` та `/internal/v1/clients/{clientId}/stored-cards`. Випуск має суфікс `/cards/issue`, зміна — `/cards/{cardId}/commands`, прогрес — `/cards/{cardId}/commands/{commandId}`. Список банківських карток має cursor, прив'язаний до workload/client/holder/pageSize.
+Для читання та звичайних змін використовуйте ролі reader і writer під `/internal/v1/clients/{clientId}/cards` та `/internal/v1/clients/{clientId}/stored-cards`. Реєстрація PAN потребує окремої ролі tokenizer. Випуск має суфікс `/cards/issue`, зміна — `/cards/{cardId}/commands`, прогрес — `/cards/{cardId}/commands/{commandId}`. Список банківських карток має cursor, прив'язаний до workload/client/holder/pageSize.
 
 | Метод | Маршрут | Роль |
 | --- | --- | --- |
 | POST | `/bank/v1/clients/{clientId}/commands/{commandId}/result` | bank-callback |
+| POST | `/internal/v1/clients/{clientId}/stored-cards` | tokenizer |
 | POST | `/internal/v1/clients/{clientId}/stored-cards/{token}/confirm` | bank-callback |
 | POST | `/internal/v1/clients/{clientId}/stored-cards/{token}/rotate` | writer |
 | POST | `/vault/v1/clients/{clientId}/tokens/{token}/resolve` | detokenizer |
+| POST | `/internal/v1/clients/{clientId}/vault-retention/review?after={token}` | retention-reviewer |
+| POST | `/internal/v1/clients/{clientId}/vault-retention/{token}/erase` | retention-eraser |
 
-Callback приймає `BankReceipt`, описаний у [контракті банківського адаптера](BANK-ADAPTER.md). Результат містить той самий commandId та незмінний requestId. Повторна ідентична terminal-відповідь повертає поточний результат; суперечливий результат — 409. JSON банківської відповіді та PAN не зберігаються: для дедуплікації terminal-результату використовується HMAC.
+Callback приймає `BankReceipt`, описаний у [контракті банківського адаптера](BANK-ADAPTER.md). Результат містить той самий commandId та незмінний requestId. Повторна ідентична terminal-відповідь повертає поточний результат; суперечливий результат — 409. Таблиця команд зберігає HMAC відповіді. Для банків зі списку `CARDS_PAN_ISSUER_PROVIDERS` сервіс може окремо зберегти PAN у зашифрованому сховищі під час випуску або перевипуску.
 
-PAN resolver повертає `{"pan":"...","expiry":"YYYY-MM"}` та пише аудит викликача. Company має відповідати власнику токена. REVOKED повертає 410, прострочений DEBIT/BOTH — 409. Підтвердження токена дозволене лише довіреному банківському процесу; саме додавання означає REGISTERED, а не верифікацію власника. Сервіс платежів має враховувати purpose і confirmation під час дебетових операцій.
+PAN resolver повертає `{"pan":"...","expiry":"YYYY-MM"}` лише для `CONFIRMED` і фіксує викликача в аудиті. Ідентифікатор компанії має відповідати власнику токена. `REGISTERED` повертає 409 `STORED_CARD_NOT_CONFIRMED`, `REVOKED` повертає 410, прострочений `DEBIT` або `BOTH` повертає 409. Лише довірений банківський процес може підтвердити токен. Після повторної реєстрації чи заміни перевіряйте стан нового токена. Сервіс, що ініціює платіж, повинен окремо авторизувати операцію й перевірити її відповідність `purpose`.
+
+### Перегляд та видалення реквізитів
+
+Викличте `review` без тіла та без `after` для першої сторінки. Наступну отримайте з `after`, що дорівнює одержаному `nextAfter`. Коли наступної сторінки немає, курсор порожній. На одній сторінці до 100 прострочених або відкликаних записів однієї компанії. `dueOnPage` рахує записи, для яких минув строк, навіть коли видалення вимкнене. У звіті є `reportId`, `asOf`, `policyId`, `erasureEnabled` та `items`. Кожен елемент містить `token`, `version`, `reason`, `eligibleAt` та `due`. Порожній `eligibleAt` означає, що правила не передбачають видалення. Звіт не розкриває реквізитів картки.
+
+На підставі перевіреного звіту й дозволу банку окремий процес може викликати `erase` для одного токена. Тіло містить UUID чинної політики й версію запису з відповідної сторінки. Приклад формату із синтетичними значеннями
+
+```json
+{"policyId":"bb8463c1-726b-4b6c-bc52-e706d7524b8c","expectedVersion":2}
+```
+
+Під блокуванням сервіс повторно перевіряє компанію, політику, версію і строки. Застосоване видалення та його повтор за тієї самої політики повертають 204. Повтор не створює другу успішну подію. Видалений токен лишається `REVOKED`, поля `maskedPan` і `expiry` стають порожніми. Розкриття через `resolve` повертає 410.
+
+| Відповідь | Причина |
+|---|---|
+| 400 `INVALID_ERASURE_APPROVAL` | Немає обов'язкових полів або версія від'ємна |
+| 403 `VAULT_ERASURE_DISABLED` | Видалення вимкнене |
+| 404 `STORED_CARD_NOT_FOUND` | У цієї компанії немає такого токена |
+| 409 `VAULT_POLICY_CHANGED` | Політика змінилася |
+| 409 `VAULT_REVIEW_STALE` | Запис змінився, потрібний новий звіт |
+| 409 `VAULT_RETENTION_NOT_DUE` | Правило не дозволяє видалення або ще не минув строк |
 
 ## Випуск
 

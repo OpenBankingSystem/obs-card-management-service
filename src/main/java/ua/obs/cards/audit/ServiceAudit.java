@@ -1,6 +1,8 @@
 package ua.obs.cards.audit;
 
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import org.springframework.security.core.context.SecurityContextHolder;
 import ua.obs.cards.application.access.AccessIdentity;
@@ -36,7 +38,7 @@ public class ServiceAudit {
     }
     public AuditContext context() {
         if (attempt.get() != null) return attempt.get();
-        var auth = SecurityContextHolder.getContext().getAuthentication();
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         AuditContext principal = auth == null ? null : identity(auth.getPrincipal());
         if (principal != null) return principal;
         String workload = null;
@@ -64,12 +66,12 @@ public class ServiceAudit {
     /** Called after transaction advice returns, including an idempotent replay with a stored result. */
     public void completedCall() {
         if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) { markBusinessCommit(); return; }
-        var marker=committed.get();if(marker!=null) marker.set(true);
+        AtomicBoolean marker=committed.get();if(marker!=null) marker.set(true);
         if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes attributes)
             attributes.getRequest().setAttribute(AuditHttpFailureFilter.BUSINESS_COMMITTED,true);
     }
     private void markBusinessCommit() {
-        var marker=committed.get();
+        AtomicBoolean marker=committed.get();
         jakarta.servlet.http.HttpServletRequest request=org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes attributes ? attributes.getRequest() : null;
         if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive())
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
@@ -111,7 +113,7 @@ public class ServiceAudit {
             Object resource=args[spec.resourceIndex()];
             if(resource instanceof UUID uuid) id=uuid.toString();
             else if(resource instanceof String value) {
-                try { var uuid=UUID.fromString(value); if(uuid.toString().equals(value) && uuid.variant()==2) id=value; }
+                try { UUID uuid=UUID.fromString(value); if(uuid.toString().equals(value) && uuid.variant()==2) id=value; }
                 catch(IllegalArgumentException invalidIdentifier) { /* Unverified text never enters audit. */ }
             }
         }

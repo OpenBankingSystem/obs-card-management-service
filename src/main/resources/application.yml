@@ -1,9 +1,16 @@
+# Workload certificate for Kafka. KafkaTransportPolicy in obs-tls refuses a plaintext broker outside dev, test and local.
+kafka:
+  identity:
+    certificate: ${CARDS_TLS_CERTIFICATE:}
+    private-key: ${CARDS_TLS_PRIVATE_KEY:}
+    ca: ${CARDS_TLS_CA:}
 spring:
   kafka:
     bootstrap-servers: ${AUDIT_KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
     properties:
       ssl.protocol: TLSv1.3
       ssl.enabled.protocols: TLSv1.3
+      security.protocol: ${CARDS_KAFKA_SECURITY_PROTOCOL:${kafka.transport.default-protocol}}
   application:
     name: obs-card-management-service
   threads:
@@ -63,6 +70,11 @@ management:
         readiness:
           include: readinessState,db
 cards:
+  retention:
+    policy-id: ${CARDS_RETENTION_POLICY_ID:}
+    erasure-enabled: ${CARDS_RETENTION_ERASURE_ENABLED:false}
+    revoked-days: ${CARDS_RETENTION_REVOKED_DAYS:}
+    expired-days: ${CARDS_RETENTION_EXPIRED_DAYS:}
   workflow:
     page-encryption-key: ${CARDS_PAGE_ENCRYPTION_KEY}
     receipt-fingerprint-key: ${CARDS_RECEIPT_FINGERPRINT_KEY}
@@ -85,6 +97,10 @@ cards:
     readers: ${CARDS_READERS:}
     writers: ${CARDS_WRITERS:}
     tokenizers: ${CARDS_TOKENIZERS:}
+    retention-reviewers: ${CARDS_RETENTION_REVIEWERS:}
+    retention-erasers: ${CARDS_RETENTION_ERASERS:}
+    customer-gateways: ${CARDS_CUSTOMER_GATEWAYS:}
+    pan-enrollment-gateways: ${CARDS_PAN_ENROLLMENT_GATEWAYS:}
     bank-callbacks: ${CARDS_BANK_CALLBACKS:}
     detokenizers: ${CARDS_DETOKENIZERS:}
   dispatch:
@@ -102,3 +118,17 @@ obs:
     poll-interval-ms: ${CARDS_AUDIT_POLL_INTERVAL_MS:1000}
     batch-size: ${CARDS_AUDIT_BATCH_SIZE:100}
     publish-timeout-ms: ${CARDS_AUDIT_PUBLISH_TIMEOUT_MS:10000}
+
+---
+# DeploymentProfile.STRICT of obs-tls: every deployment except an explicit development one.
+spring:
+  config:
+    activate:
+      on-profile: "prod | production | !(dev | test | local)"
+  kafka:
+    properties:
+      security.protocol: ${CARDS_KAFKA_SECURITY_PROTOCOL:SSL}
+      ssl.endpoint.identification.algorithm: https
+server:
+  ssl:
+    client-auth: NEED

@@ -19,7 +19,7 @@ public class AuditAttemptAspect {
         if (audit.active()) {
             if (spec.employeeIndex()>=0 && spec.employeeIndex()<invocation.getArgs().length && invocation.getArgs()[spec.employeeIndex()] instanceof UUID employee)
                 audit.enrich(AuditContext.employee(employee,null));
-            for(Object arg:invocation.getArgs()) { var verified=audit.identity(arg); if (verified!=null) { audit.enrich(verified);break; } }
+            for(Object arg:invocation.getArgs()) { AuditContext verified=audit.identity(arg); if (verified!=null) { audit.enrich(verified);break; } }
             if (audit.context().clientId()==null && spec.clientIndex()>=0 && spec.clientIndex()<invocation.getArgs().length && invocation.getArgs()[spec.clientIndex()] instanceof UUID client)
                 audit.enrich(audit.context().withClient(client));
             Object result=invocation.proceed();audit.completedCall();return result;

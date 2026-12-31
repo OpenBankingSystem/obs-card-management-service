@@ -30,7 +30,7 @@ public class VaultAuditEntity {
     private Instant occurredAt;
     @Column(name = "previous_key_id", updatable = false, length = 64)
     private String previousKeyId;
-    @Column(name = "active_key_id", nullable = false, updatable = false, length = 64)
+    @Column(name = "active_key_id", updatable = false, length = 64)
     private String activeKeyId;
     @Column(name = "actor", nullable = false, updatable = false, length = 255)
     private String actor;

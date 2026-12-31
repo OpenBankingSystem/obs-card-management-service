@@ -36,6 +36,8 @@ public class AuditHttpFailureFilter extends OncePerRequestFilter {
     }
     record Action(String action,String operation) {}
     static Action action(String method,String path) {
+        if (method.equals("POST") && path.matches("/internal/v1/clients/[^/]+/vault-retention/review")) return new Action("CARD_VAULT_RETENTION_REVIEWED","CREATE");
+        if (method.equals("POST") && path.matches("/internal/v1/clients/[^/]+/vault-retention/[^/]+/erase")) return new Action("CARD_VAULT_ERASED","DELETE");
         if (method.equals("POST") && path.matches("/(?:api/v1|internal/v1/clients/[^/]+)/cards/issue")) return new Action("CARD_ISSUE_REQUESTED","CREATE");
         if (method.equals("POST") && path.matches("/(?:api/v1|internal/v1/clients/[^/]+)/cards/[^/]+/commands")) return new Action("CARD_CHANGE_REQUESTED","UPDATE");
         if (method.equals("POST") && path.matches("/(?:api/v1|internal/v1/clients/[^/]+)/stored-cards")) return new Action("CARD_VAULT_TOKENIZED","CREATE");

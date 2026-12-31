@@ -89,7 +89,9 @@ Every successful HTTP response must contain a JSON receipt with the original `co
 }
 ```
 
-The bank can supply PAN inside a completed card response when storage requires it. Application processing validates and tokenizes that value before persisting card metadata. PAN must not enter the command table, lifecycle request payloads, error messages or logs. `BankCardData`, `BankReceipt`, `BankInstruction` and credential configuration redact their string representations. There is no response-body logging in this adapter. The application validates card state, identity and operation-specific response fields before changing a card.
+Configure the issuer to return only a masked number and expiry. Raw PAN is denied by default in both HTTP responses and callbacks. An unexpected non-null `card.pan` raises `UNEXPECTED_BANK_PAN` (502) without completing the command. The dispatcher retries with the same command ID. Stop unsolicited PAN at the issuer and investigate the incident without recording the response body.
+
+An isolated card deployment may explicitly list issuing provider codes in `CARDS_PAN_ISSUER_PROVIDERS`. The callback checks the provider on the stored instruction. Only completed ISSUE or REPLACE commands can persist a PAN in the encrypted vault. Keep response format stable across retries and use the same provider allowlist across replicas. PAN must not enter the command table, lifecycle request payloads, error messages or logs. `BankCardData`, `BankReceipt`, `BankInstruction` and credential configuration redact their string representations. There is no response-body logging in this adapter. The application validates card state, identity and operation-specific response fields before changing a card.
 
 ## Failure handling
 

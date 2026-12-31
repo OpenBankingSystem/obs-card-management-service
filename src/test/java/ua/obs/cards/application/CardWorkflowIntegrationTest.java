@@ -36,6 +36,8 @@ import ua.obs.cards.domain.vault.CardPurpose;
 import ua.obs.cards.infrastructure.access.GrpcBankingAccess;
 
 @org.springframework.test.context.TestPropertySource(properties="obs.audit.relay-enabled=false")
+// These settings load no application.properties, so the test profile must be named here.
+@org.springframework.test.context.ActiveProfiles("test")
 @SpringBootTest(classes = CardApplication.class, properties = "spring.config.location=classpath:application-test.yml")
 @AutoConfigureMockMvc
 @Testcontainers
@@ -45,6 +47,8 @@ class CardWorkflowIntegrationTest {
         properties.add("spring.datasource.url", DATABASE::getJdbcUrl);
         properties.add("spring.datasource.username", DATABASE::getUsername);
         properties.add("spring.datasource.password", DATABASE::getPassword);
+        properties.add("cards.workloads.retention-reviewers", () -> "spiffe://obs.test/reviewer");
+        properties.add("cards.workloads.retention-erasers", () -> "spiffe://obs.test/eraser");
     }
     @Autowired CardRegistry registry;
     @Autowired BankCommandLedger ledger;
@@ -67,6 +71,31 @@ class CardWorkflowIntegrationTest {
                 .thenReturn(new AccountReference(account, "bank-account-1", "UAH"));
         when(dependencies.authenticate("customer-token")).thenReturn(identity);
         when(dependencies.allowed(any(), anyString(), anyString(), anyString())).thenReturn(true);
+    }
+
+    @Test void retentionReviewDefaultsToDryRunAndDeliversNoCardDetails() throws Exception {
+        UUID token = vault.enroll(client, holder, PAN, YearMonth.of(2035, 12), CardPurpose.DEBIT).token();
+        vault.revoke(client, token);
+        String path = "/internal/v1/clients/" + client + "/vault-retention";
+        java.security.cert.X509Certificate reviewer = mock(java.security.cert.X509Certificate.class);
+        java.security.cert.X509Certificate eraser = mock(java.security.cert.X509Certificate.class);
+        when(reviewer.getSubjectAlternativeNames()).thenReturn(List.of(List.of(6, "spiffe://obs.test/reviewer")));
+        when(eraser.getSubjectAlternativeNames()).thenReturn(List.of(List.of(6, "spiffe://obs.test/eraser")));
+        String attribute = "jakarta.servlet.request.X509Certificate";
+        String body = mvc.perform(post(path + "/review").servletPath(path + "/review").secure(true)
+                .requestAttr(attribute, new java.security.cert.X509Certificate[]{reviewer}))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.erasureEnabled").value(false)).andExpect(jsonPath("$.dueOnPage").value(0))
+                .andExpect(jsonPath("$.items[0].token").value(token.toString()))
+                .andExpect(jsonPath("$.items[0].reason").value("REVOKED")).andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain(PAN, holder.toString(), "maskedPan", "expiry", "fingerprint", "encrypted", "keyId");
+        String erase = path + "/" + token + "/erase";
+        mvc.perform(post(erase).servletPath(erase).secure(true).requestAttr(attribute, new java.security.cert.X509Certificate[]{eraser})
+                .contentType("application/json").content("{\"policyId\":\"" + id() + "\",\"expectedVersion\":1}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("VAULT_ERASURE_DISABLED"));
+        assertThat(vault.inspect(client, token).maskedPan()).isNotNull();
+        assertThat(jdbc.queryForList("SELECT payload FROM cards.audit_outbox WHERE payload::jsonb->>'action'='CARD_VAULT_ERASED'", String.class))
+                .singleElement().satisfies(payload -> assertThat(payload).contains("VAULT_ERASURE_DISABLED", "spiffe://obs.test/eraser").doesNotContain(PAN));
     }
 
     @Test void issuanceOutboxRetryPendingAndCallbackAreAtomicAndDoNotStorePan() {
@@ -116,6 +145,29 @@ class CardWorkflowIntegrationTest {
         }
         assertThat(jdbc.queryForObject("select count(*) from cards.card", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("select count(*) from cards.card_command", Integer.class)).isEqualTo(1);
+    }
+
+    @Test void providerOutsidePanAllowlistCanOnlyIssueMaskedCards() {
+        when(dependencies.requireIssuable(client, account, "MASKED"))
+                .thenReturn(new AccountReference(account, "bank-account-2", "UAH"));
+        AcceptedCommand accepted = registry.order(client, "spiffe://obs.test/card-worker", "masked-only",
+                new IssuanceDetails(holder, account, "MASKED", "DEBIT", CardForm.VIRTUAL, "TEST HOLDER"));
+        UUID id = accepted.command().id();
+        BankReceipt raw = receipt(id, "COMPLETED", bankData(PAN, YearMonth.of(2035, 12)));
+        assertThatThrownBy(() -> ledger.callback(client, id, "spiffe://obs.test/bank", raw))
+                .isInstanceOf(CardProblem.class).hasMessage("UNEXPECTED_BANK_PAN");
+        assertThat(registry.progress(client, accepted.card().id(), id).status()).isEqualTo("QUEUED");
+        assertThat(jdbc.queryForObject("select count(*) from cards.vault_card", Integer.class)).isZero();
+        assertThat(jdbc.queryForList("select payload from cards.audit_outbox", String.class))
+                .allSatisfy(payload -> assertThat(payload).doesNotContain(PAN));
+        BankReceipt masked = receipt(id, "COMPLETED", bankData(null, YearMonth.of(2035, 12)));
+        assertThat(ledger.callback(client, id, "spiffe://obs.test/bank", masked).status()).isEqualTo("SUCCEEDED");
+        assertThat(ledger.callback(client, id, "spiffe://obs.test/bank", masked).status()).isEqualTo("SUCCEEDED");
+        CardSnapshot card = registry.inspect(client, accepted.card().id());
+        assertThat(card.maskedPan()).isEqualTo("************1111");
+        assertThat(card.vaultToken()).isNull();
+        assertThat(jdbc.queryForObject("select receipt_fingerprint from cards.card_command where id = ?", String.class, id))
+                .startsWith("v2.");
     }
 
     @Test void simultaneousDifferentChangesAllowOnlyOneAndRejectedChangePreservesBankState() throws Exception {

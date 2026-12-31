@@ -1,15 +1,20 @@
 package ua.obs.cards.audit;
 
+import java.util.Map;
 import javax.sql.DataSource;
+import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.config.SslConfigs;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -28,15 +33,22 @@ public class AuditConfiguration {
     }
     @Bean
     org.springframework.boot.web.servlet.FilterRegistrationBean<AuditHttpFailureFilter> auditHttpFailureFilter(AuditTrail audit) {
-        var registration=new org.springframework.boot.web.servlet.FilterRegistrationBean<>(new AuditHttpFailureFilter(audit));
+        FilterRegistrationBean<AuditHttpFailureFilter> registration=new org.springframework.boot.web.servlet.FilterRegistrationBean<>(new AuditHttpFailureFilter(audit));
         registration.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE+10);
         return registration;
     }
     @Bean("auditKafkaProducerFactory")
     @ConditionalOnProperty(prefix="obs.audit", name="relay-enabled", havingValue="true", matchIfMissing=true)
-    DefaultKafkaProducerFactory<String, String> auditKafkaProducerFactory(KafkaProperties properties,
+    DefaultKafkaProducerFactory<String, String> auditKafkaProducerFactory(KafkaProperties properties, Environment environment,
             @Value("${obs.audit.publish-timeout-ms:10000}") long timeoutMillis) {
-        var config = properties.buildProducerProperties();
+        Map<String, Object> config = properties.buildProducerProperties();
+        if (ua.obs.tls.DeploymentProfile.strict(environment)) {
+            // Producer-specific settings may replace the common Kafka security properties.
+            String protocol = String.valueOf(config.get(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG));
+            String hostname = String.valueOf(config.get(SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG));
+            if (!("SSL".equals(protocol) || "SASL_SSL".equals(protocol)) || !"https".equalsIgnoreCase(hostname))
+                throw new IllegalStateException("Cards audit requires TLS and Kafka broker hostname verification");
+        }
         config.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         config.put(ProducerConfig.ACKS_CONFIG, "all");

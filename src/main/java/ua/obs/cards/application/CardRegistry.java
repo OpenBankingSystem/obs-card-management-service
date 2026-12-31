@@ -17,6 +17,7 @@ import ua.obs.cards.application.port.CardStore;
 import ua.obs.cards.application.port.CommandStore;
 import ua.obs.cards.application.port.WorkflowLocks;
 import ua.obs.cards.application.port.WorkflowSerialization;
+import ua.obs.cards.audit.AuditContext;
 import ua.obs.cards.domain.CardProblem;
 import ua.obs.cards.domain.card.*;
 
@@ -120,7 +121,7 @@ public class CardRegistry {
         locks.audit(command.cardId(), command.id(), actor, event, now);
         {
             String operation=command.action().equals("ISSUE")?"CREATE":command.action().equals("CLOSE")||command.action().equals("REMOVE_WALLET")?"CANCEL":"UPDATE";
-            var context=auditEvents.caller(actor,command.clientId());
+            AuditContext context=auditEvents.caller(actor,command.clientId());
             Long revision=cards.find(command.clientId(),command.cardId()).map(CardSnapshot::revision).orElse(null);
             auditEvents.outcome(context,"CARD_"+command.action()+"_"+event,operation,"CARD",command.cardId(),revision,event.equals("REJECTED")||event.equals("RETRY")?"FAILED":"SUCCESS",event.equals("REJECTED")?command.rejectionCode():event.equals("RETRY")?"BANK_RETRY":null);
         }

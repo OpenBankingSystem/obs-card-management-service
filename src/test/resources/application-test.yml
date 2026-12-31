@@ -13,6 +13,12 @@ server:
   ssl:
     enabled: false
 cards:
+  workflow:
+    page-encryption-key: iYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYk=
+    receipt-fingerprint-key: ioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioo=
+  pan:
+    customer-enrollment: true
+    issuer-providers: TEST
   dispatch:
     enabled: false
   vault:

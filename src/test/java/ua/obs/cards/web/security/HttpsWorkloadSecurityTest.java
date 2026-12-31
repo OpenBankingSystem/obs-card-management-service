@@ -45,6 +45,8 @@ import ua.obs.cards.support.CardTlsMaterial;
 
 /** Real HTTPS listener checks CA trust, servlet certificate delivery and optional client auth. */
 @org.springframework.test.context.TestPropertySource(properties="obs.audit.relay-enabled=false")
+// These settings load no application.properties, so the test profile must be named here.
+@org.springframework.test.context.ActiveProfiles("test")
 @SpringBootTest(classes = HttpsWorkloadSecurityTest.TestApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.config.name=cards-https-transport-test",
@@ -55,6 +57,8 @@ import ua.obs.cards.support.CardTlsMaterial;
         "cards.workloads.readers=spiffe://cards.test/card-service",
         "cards.workloads.writers=spiffe://cards.test/writer",
         "cards.workloads.bank-callbacks=spiffe://cards.test/bank",
+        "cards.workloads.retention-reviewers=spiffe://cards.test/reviewer",
+        "cards.workloads.retention-erasers=spiffe://cards.test/eraser",
         "cards.workloads.detokenizers=spiffe://cards.test/resolver"
 })
 class HttpsWorkloadSecurityTest {
@@ -112,6 +116,37 @@ class HttpsWorkloadSecurityTest {
     }
 
     @Test
+    void reviewAndErasureUseDifferentCertificatesWithNoPanAccess() throws Exception {
+        String review = "/internal/v1/clients/client/vault-retention/review";
+        String erase = "/internal/v1/clients/client/vault-retention/token/erase";
+        try (HttpClient browser = client(TLS, null);
+             HttpClient writer = client(TLS, WRITER);
+             HttpClient resolver = client(TLS, RESOLVER);
+             HttpClient reviewer = client(TLS, TLS.leaf("reviewer", "spiffe://cards.test/reviewer"));
+             HttpClient eraser = client(TLS, TLS.leaf("eraser", "spiffe://cards.test/eraser"))) {
+            assertThat(send(browser, "POST", erase, "valid").statusCode()).isEqualTo(401);
+            assertThat(send(writer, "POST", erase, null).statusCode()).isEqualTo(403);
+            assertThat(send(resolver, "POST", erase, null).statusCode()).isEqualTo(403);
+            assertThat(send(reviewer, "POST", review, null).statusCode()).isEqualTo(200);
+            assertThat(send(reviewer, "POST", erase, null).statusCode()).isEqualTo(403);
+            assertThat(send(eraser, "POST", erase, null).statusCode()).isEqualTo(200);
+            assertThat(send(eraser, "POST", review, null).statusCode()).isEqualTo(403);
+            assertThat(send(eraser, "POST", "/vault/v1/clients/client/tokens/token/resolve", null).statusCode()).isEqualTo(403);
+        }
+    }
+
+    @Test
+    void sharedRetentionGrantsCannotStart() {
+        java.util.Set<String> same = java.util.Set.of("spiffe://cards.test/identity");
+        assertThatThrownBy(() -> new WorkloadProperties(null, null, null, null, null, same, same, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WorkloadProperties(null, same, null, null, null, null, same, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new WorkloadProperties(null, null, null, null, same, same, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void ambiguousWorkloadSanCannotBeChosenByTheCaller() throws Exception {
         try (HttpClient ambiguous = client(TLS, AMBIGUOUS)) {
             assertThat(send(ambiguous, "GET", "/internal/v1/clients/client/cards", null).statusCode()).isEqualTo(401);
@@ -143,7 +178,7 @@ class HttpsWorkloadSecurityTest {
         return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static HttpClient client(CardTlsMaterial trust, CardTlsMaterial.Leaf identity) throws Exception {
+    static HttpClient client(CardTlsMaterial trust, CardTlsMaterial.Leaf identity) throws Exception {
         CertificateFactory factory = CertificateFactory.getInstance("X.509");
         KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
         trustStore.load(null, null);

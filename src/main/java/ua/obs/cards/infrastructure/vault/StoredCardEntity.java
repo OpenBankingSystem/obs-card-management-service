@@ -25,11 +25,11 @@ public class StoredCardEntity {
     private UUID clientId;
     @Column(name = "holder_id", nullable = false, updatable = false)
     private UUID holderId;
-    @Column(name = "pan_fingerprint", nullable = false, updatable = false, length = 64)
+    @Column(name = "pan_fingerprint", updatable = false, length = 64)
     private String fingerprint;
-    @Column(name = "masked_pan", nullable = false, updatable = false, length = 16)
+    @Column(name = "masked_pan", updatable = false, length = 16)
     private String maskedPan;
-    @Column(name = "expiry_month", nullable = false, updatable = false, length = 7)
+    @Column(name = "expiry_month", updatable = false, length = 7)
     private String expiry;
     @Enumerated(EnumType.STRING)
     @Column(name = "purpose", nullable = false, updatable = false, length = 16)
@@ -37,11 +37,11 @@ public class StoredCardEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "state", nullable = false, length = 16)
     private CardState state;
-    @Column(name = "encryption_key_id", nullable = false, length = 64)
+    @Column(name = "encryption_key_id", length = 64)
     private String encryptionKeyId;
-    @Column(name = "encryption_nonce", nullable = false)
+    @Column(name = "encryption_nonce")
     private byte[] encryptionNonce;
-    @Column(name = "encrypted_card_data", nullable = false)
+    @Column(name = "encrypted_card_data")
     private byte[] encryptedCardData;
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -83,8 +83,8 @@ public class StoredCardEntity {
     }
 
     StoredCard toDomain() {
-        return StoredCard.restore(token, clientId, holderId, fingerprint, maskedPan, YearMonth.parse(expiry),
-                purpose, new EncryptedCardData(encryptionKeyId, encryptionNonce, encryptedCardData), state,
+        return StoredCard.restore(token, clientId, holderId, fingerprint, maskedPan, expiry == null ? null : YearMonth.parse(expiry),
+                purpose, encryptedCardData == null ? null : new EncryptedCardData(encryptionKeyId, encryptionNonce, encryptedCardData), state,
                 createdAt, confirmedAt, revokedAt, updatedAt);
     }
 

@@ -14,20 +14,20 @@ class AuditCommitMarkerTest {
     @Test void businessReceiptRollbackCannotSuppressFailureCapture() { check(TransactionSynchronization.STATUS_ROLLED_BACK,false); }
     @Test void committedBusinessEventSuppressesFalseResponseFailure() { check(TransactionSynchronization.STATUS_COMMITTED,true); }
     private void check(int status,boolean expectedCommitted) {
-        AuditTrail trail=mock(AuditTrail.class);var audit=new ServiceAudit(trail);
-        var request=new MockHttpServletRequest();RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        AuditTrail trail=mock(AuditTrail.class);ServiceAudit audit=new ServiceAudit(trail);
+        MockHttpServletRequest request=new MockHttpServletRequest();RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         TransactionSynchronizationManager.initSynchronization();
         TransactionSynchronizationManager.setActualTransactionActive(true);
         try {
-            var context=AuditContext.system("marker-test");audit.enter(context);
+            AuditContext context=AuditContext.system("marker-test");audit.enter(context);
             audit.success(context,"RESOURCE_UPDATED","UPDATE","RESOURCE",UUID.randomUUID(),1L);
             audit.completedCall();
             assertThat(audit.businessCommitted()).isFalse();
             assertThat(request.getAttribute(AuditHttpFailureFilter.BUSINESS_COMMITTED)).isNull();
-            for(var synchronization:TransactionSynchronizationManager.getSynchronizations()) synchronization.afterCompletion(status);
+            for(TransactionSynchronization synchronization:TransactionSynchronizationManager.getSynchronizations()) synchronization.afterCompletion(status);
             assertThat(audit.businessCommitted()).isEqualTo(expectedCommitted);
             assertThat(Boolean.TRUE.equals(request.getAttribute(AuditHttpFailureFilter.BUSINESS_COMMITTED))).isEqualTo(expectedCommitted);
-            var rejected=new IllegalArgumentException("RESPONSE_MAPPING_FAILED");
+            IllegalArgumentException rejected=new IllegalArgumentException("RESPONSE_MAPPING_FAILED");
             audit.transportFailure("RESOURCE_UPDATED","UPDATE",rejected);
             if(expectedCommitted) verify(trail,never()).failure(any(),anyString(),anyString(),any(),any(),anyString(),anyBoolean());
             else verify(trail).failure(context,"RESOURCE_UPDATED","UPDATE",null,null,"INVALID_REQUEST",false);

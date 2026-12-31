@@ -7,5 +7,6 @@ public enum VaultAuditAction {
     REVOKED,
     RESOLVED,
     ROTATED,
-    RENEWED
+    RENEWED,
+    ERASED
 }

@@ -5,7 +5,8 @@ final class CardRoutePolicy {
     private CardRoutePolicy() {
     }
 
-    enum Role { HEALTH, CUSTOMER, READER, WRITER, TOKENIZER, BANK_CALLBACK, DETOKENIZER, DENIED }
+    enum Role { HEALTH, CUSTOMER, READER, WRITER, TOKENIZER, BANK_CALLBACK, DETOKENIZER,
+        RETENTION_REVIEWER, RETENTION_ERASER, DENIED }
 
     static Role role(String method, String path) {
         boolean read = "GET".equals(method) || "HEAD".equals(method);
@@ -18,6 +19,8 @@ final class CardRoutePolicy {
             return Role.CUSTOMER;
         }
         String internal = "/internal/v1/clients/[^/]+";
+        if (post && path.matches(internal + "/vault-retention/review")) return Role.RETENTION_REVIEWER;
+        if (post && path.matches(internal + "/vault-retention/[^/]+/erase")) return Role.RETENTION_ERASER;
         if (read && (path.matches(internal + "/cards(?:/[^/]+)?")
                 || path.matches(internal + "/cards/[^/]+/commands/[^/]+")
                 || path.matches(internal + "/stored-cards(?:/[^/]+)?"))) {

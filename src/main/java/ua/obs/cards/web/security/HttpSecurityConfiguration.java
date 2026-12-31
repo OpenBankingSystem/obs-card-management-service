@@ -14,6 +14,7 @@ import java.util.Set;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -32,8 +33,20 @@ import ua.obs.cards.domain.CardProblem;
 @EnableConfigurationProperties({WorkloadProperties.class, PanPolicy.class})
 public class HttpSecurityConfiguration {
     @Bean
+    static org.springframework.beans.factory.config.BeanFactoryPostProcessor cardTransportRequirements(Environment environment) {
+        // Validate before Flyway and the pool can connect using an insecure override.
+        return factory -> CardTransportPolicy.validate(environment);
+    }
+
+    @Bean
     SecurityFilterChain cardsHttpChain(HttpSecurity http, CardAccess access, WorkloadProperties workloads,
-                                      PanPolicy panPolicy) throws Exception {
+                                      PanPolicy panPolicy, Environment environment) throws Exception {
+        boolean strict = ua.obs.tls.DeploymentProfile.strict(environment);
+        if (strict) {
+            workloads.requireSeparatePrivileges();
+            if (panPolicy.customerEnrollment() && workloads.panEnrollmentGateways().isEmpty())
+                throw new IllegalStateException("Raw PAN enrollment requires a dedicated gateway certificate");
+        }
         return http.csrf(csrf -> csrf.disable()).cors(cors -> cors.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable()).formLogin(form -> form.disable())
@@ -48,7 +61,7 @@ public class HttpSecurityConfiguration {
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint((request, response, exception) -> error(response, 401, "AUTHENTICATION_REQUIRED"))
                         .accessDeniedHandler((request, response, exception) -> error(response, 403, "ACCESS_DENIED")))
-                .addFilterBefore(new CardAuthenticationFilter(access, workloads, panPolicy), AnonymousAuthenticationFilter.class).build();
+                .addFilterBefore(new CardAuthenticationFilter(access, workloads, panPolicy, strict), AnonymousAuthenticationFilter.class).build();
     }
 
     private static void error(HttpServletResponse response, int status, String code) throws IOException {
@@ -90,11 +103,13 @@ public class HttpSecurityConfiguration {
         private final CardAccess access;
         private final WorkloadProperties workloads;
         private final PanPolicy panPolicy;
+        private final boolean strict;
 
-        private CardAuthenticationFilter(CardAccess access, WorkloadProperties workloads, PanPolicy panPolicy) {
+        private CardAuthenticationFilter(CardAccess access, WorkloadProperties workloads, PanPolicy panPolicy, boolean strict) {
             this.access = access;
             this.workloads = workloads;
             this.panPolicy = panPolicy;
+            this.strict = strict;
         }
 
         @Override
@@ -108,10 +123,23 @@ public class HttpSecurityConfiguration {
             response.setHeader("Cache-Control", "no-store");
             Object principal;
             if (role == CardRoutePolicy.Role.CUSTOMER) {
-                if ("POST".equals(request.getMethod()) && "/api/v1/stored-cards".equals(request.getServletPath())
-                        && !panPolicy.customerEnrollment()) {
+                boolean enrollment = "POST".equals(request.getMethod()) && "/api/v1/stored-cards".equals(request.getServletPath());
+                if (enrollment && !panPolicy.customerEnrollment()) {
                     error(response, 403, "PAN_ENROLLMENT_DISABLED");
                     return;
+                }
+                if (strict) {
+                    String workload = peerIdentity(request);
+                    if (workload == null) {
+                        error(response, 401, "WORKLOAD_AUTHENTICATION_REQUIRED");
+                        return;
+                    }
+                    request.setAttribute(ua.obs.cards.audit.AuditHttpFailureFilter.CONTEXT, ua.obs.cards.audit.AuditContext.workload(workload));
+                    Set<String> allowed = enrollment ? workloads.panEnrollmentGateways() : workloads.customerGateways();
+                    if (!allowed.contains(workload)) {
+                        error(response, 403, "WORKLOAD_ACCESS_DENIED");
+                        return;
+                    }
                 }
                 List<String> headers = Collections.list(request.getHeaders("Authorization"));
                 if (headers.size() != 1 || !headers.getFirst().startsWith("Bearer ")) {
@@ -146,6 +174,8 @@ public class HttpSecurityConfiguration {
                     case TOKENIZER -> workloads.tokenizers();
                     case BANK_CALLBACK -> workloads.bankCallbacks();
                     case DETOKENIZER -> workloads.detokenizers();
+                    case RETENTION_REVIEWER -> workloads.retentionReviewers();
+                    case RETENTION_ERASER -> workloads.retentionErasers();
                     default -> Set.of();
                 };
                 if (!permitted.contains(workload)) {

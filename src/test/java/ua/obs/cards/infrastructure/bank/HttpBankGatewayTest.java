@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
@@ -31,6 +32,7 @@ import tools.jackson.databind.json.JsonMapper;
 import ua.obs.cards.application.bank.BankCardData;
 import ua.obs.cards.application.bank.BankInstruction;
 import ua.obs.cards.application.bank.BankReceipt;
+import ua.obs.cards.application.bank.PanPolicy;
 import ua.obs.cards.domain.CardProblem;
 import ua.obs.cards.domain.card.CardControls;
 import ua.obs.cards.domain.card.CardLimit;
@@ -70,8 +72,8 @@ class HttpBankGatewayTest {
         provider = new BankClientProperties.Provider();
         provider.setBaseUrl(URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
         provider.setBearerToken("test-credential");
-        properties.setProviders(Map.of("test-bank", provider));
-        gateway = new HttpBankGateway(properties, mapper, null);
+        properties.setProviders(Map.of("TEST-BANK", provider));
+        gateway = new HttpBankGateway(properties, mapper, null, new PanPolicy(false, null));
         handler.set(exchange -> respond(exchange, 202, pendingReceipt()));
     }
 
@@ -94,7 +96,7 @@ class HttpBankGatewayTest {
         });
         assertProblem(() -> gateway.submit(instruction()), 503, "BANK_UNAVAILABLE");
         assertThat(gateway.submit(instruction()).outcome()).isEqualTo("PENDING");
-        assertThat(gateway.inquire("test-bank", commandId).commandId()).isEqualTo(commandId);
+        assertThat(gateway.inquire("TEST-BANK", commandId).commandId()).isEqualTo(commandId);
         assertThat(observed).hasSize(3).allSatisfy(request -> {
             assertThat(request.idempotencyKey()).isEqualTo(commandId.toString());
             assertThat(request.correlationId()).isEqualTo(commandId.toString());
@@ -113,11 +115,22 @@ class HttpBankGatewayTest {
     }
 
     @Test
+    void maskedReceiptsRemainAvailableByDefault() {
+        BankCardData card = new BankCardData("bank-card-1", "ACTIVE", null, "************1111", YearMonth.of(2030, 12));
+        handler.set(exchange -> respond(exchange, 200, new BankReceipt(commandId, "request-1", "COMPLETED", null, card, null)));
+        assertThat(gateway.submit(instruction()).card()).isEqualTo(card);
+    }
+
+    @Test
     void completedCardDataUsesYearMonthAndRedactsStringRepresentations() {
         BankCardData card = new BankCardData("bank-card-1", "ACTIVE", "4111111111111111",
                 "4111********1111", YearMonth.of(2030, 12));
         BankReceipt receipt = new BankReceipt(commandId, "request-1", "COMPLETED", null, card, null);
         handler.set(exchange -> respond(exchange, 200, receipt));
+        assertProblem(() -> gateway.submit(instruction()), 502, "UNEXPECTED_BANK_PAN");
+        assertProblem(() -> gateway.inquire("TEST-BANK", commandId), 502, "UNEXPECTED_BANK_PAN");
+        gateway.close();
+        gateway = new HttpBankGateway(properties, mapper, null, new PanPolicy(false, Set.of("TEST-BANK")));
         BankReceipt result = gateway.submit(instruction());
         assertThat(result.card().pan()).isEqualTo("4111111111111111");
         assertThat(result.card().expiry()).isEqualTo(YearMonth.of(2030, 12));
@@ -152,7 +165,7 @@ class HttpBankGatewayTest {
     @Test
     void conflictOnInquiryDoesNotStartAnotherInquiryOrPost() {
         handler.set(exchange -> respondBytes(exchange, 409, new byte[0]));
-        assertProblem(() -> gateway.inquire("test-bank", commandId), 503, "BANK_UNAVAILABLE");
+        assertProblem(() -> gateway.inquire("TEST-BANK", commandId), 503, "BANK_UNAVAILABLE");
         assertThat(observed).hasSize(1);
     }
 
@@ -297,7 +310,7 @@ class HttpBankGatewayTest {
 
     private BankInstruction instruction() {
         return new BankInstruction(commandId, cardId, clientId, holderId,
-                accountId, "test-bank", "bank-account-1", "debit", "PHYSICAL", "PERSON NAME",
+                accountId, "TEST-BANK", "bank-account-1", "debit", "PHYSICAL", "PERSON NAME",
                 null, "ISSUE", null, CardControls.secureDefaults(),
                 List.of(new CardLimit("ONLINE", "DAY", "UAH", 100_00L, 10)), null);
     }

@@ -27,11 +27,13 @@ public final class StoredCard {
         this.token = Objects.requireNonNull(token);
         this.clientId = Objects.requireNonNull(clientId);
         this.holderId = Objects.requireNonNull(holderId);
-        this.fingerprint = Objects.requireNonNull(fingerprint);
-        this.maskedPan = Objects.requireNonNull(maskedPan);
-        this.expiry = Objects.requireNonNull(expiry);
+        boolean tombstone = state == CardState.REVOKED && revokedAt != null && encryptedData == null
+                && fingerprint == null && maskedPan == null && expiry == null;
+        this.fingerprint = tombstone ? null : Objects.requireNonNull(fingerprint);
+        this.maskedPan = tombstone ? null : Objects.requireNonNull(maskedPan);
+        this.expiry = tombstone ? null : Objects.requireNonNull(expiry);
         this.purpose = Objects.requireNonNull(purpose);
-        this.encryptedData = Objects.requireNonNull(encryptedData);
+        this.encryptedData = tombstone ? null : Objects.requireNonNull(encryptedData);
         this.state = Objects.requireNonNull(state);
         this.createdAt = Objects.requireNonNull(createdAt);
         this.confirmedAt = confirmedAt;

@@ -40,13 +40,17 @@ import ua.obs.cards.application.access.AccessIdentity;
 import ua.obs.cards.application.access.CardAccess;
 import ua.obs.cards.domain.CardProblem;
 
+// These settings load no application.properties, so the test profile must be named here.
+@org.springframework.test.context.ActiveProfiles("test")
 @ExtendWith(SpringExtension.class)
 @WebAppConfiguration
 @ContextConfiguration(classes = {HttpSecurityConfiguration.class, HttpSecurityConfigurationTest.TestConfiguration.class})
 @TestPropertySource(properties = {
+        "cards.pan.issuer-providers=",
         "cards.workloads.readers=spiffe://cards.test/reader",
         "cards.workloads.writers=spiffe://cards.test/writer",
         "cards.workloads.bank-callbacks=spiffe://cards.test/bank",
+        "cards.workloads.tokenizers=spiffe://cards.test/tokenizer",
         "cards.workloads.detokenizers=spiffe://cards.test/resolver"
 })
 class HttpSecurityConfigurationTest {
@@ -120,6 +124,22 @@ class HttpSecurityConfigurationTest {
                 .andExpect(status().isOk());
         mvc.perform(certified(post("/bank/v1/clients/client-one/commands/command-one/result"), WRITER))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void disablesDirectCustomerEnrollmentByDefaultAndSeparatesMachineEnrollmentFromOtherRoles() throws Exception {
+        mvc.perform(post("/api/v1/stored-cards").header("Authorization", "Bearer valid").content("unread"))
+                .andExpect(status().isForbidden()).andExpect(content().json("{\"code\":\"PAN_ENROLLMENT_DISABLED\"}"));
+        String path = INTERNAL + "/stored-cards";
+        for (String role : List.of(WRITER, READER, BANK, RESOLVER)) {
+            mvc.perform(certified(post(path), role)).andExpect(status().isForbidden());
+        }
+        String tokenizer = "spiffe://cards.test/tokenizer";
+        mvc.perform(certified(post(path), tokenizer)).andExpect(status().isOk());
+        mvc.perform(certified(post(path + "/token/confirm"), tokenizer)).andExpect(status().isForbidden());
+        mvc.perform(certified(post("/vault/v1/clients/client-one/tokens/token/resolve"), tokenizer))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(access);
     }
 
     @Test

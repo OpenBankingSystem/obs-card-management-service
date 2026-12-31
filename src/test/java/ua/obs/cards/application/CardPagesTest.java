@@ -17,6 +17,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import ua.obs.cards.domain.CardProblem;
 import ua.obs.cards.infrastructure.persistence.AesPageCipher;
+import ua.obs.cards.infrastructure.persistence.WorkflowKeys;
 import ua.obs.cards.infrastructure.vault.VaultProperties;
 
 class CardPagesTest {
@@ -92,11 +93,15 @@ class CardPagesTest {
         return new CardPages(new AesPageCipher(properties((byte) 1)), Clock.fixed(time, ZoneOffset.UTC));
     }
 
-    private VaultProperties properties(byte fill) {
+    private WorkflowKeys properties(byte fill) {
+        VaultProperties vault = new VaultProperties(Map.of("test-key", key((byte) 3)), "test-key", key((byte) 4));
+        return new WorkflowKeys(key(fill), key((byte) 5), vault);
+    }
+
+    private String key(byte fill) {
         byte[] key = new byte[32];
         Arrays.fill(key, fill);
-        String encoded = Base64.getEncoder().encodeToString(key);
-        return new VaultProperties(Map.of("test-key", encoded), "test-key", encoded);
+        return Base64.getEncoder().encodeToString(key);
     }
 
     private void assertInvalid(Runnable action) {
